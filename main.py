@@ -175,10 +175,12 @@ def escape_markdown(text: str) -> str:
     """
     if not text:
         return ""
-    # Complete set of MarkdownV2 special characters that require escaping
-    # as per Telegram's documentation (https://core.telegram.org/bots/api#markdownv2-style)
-    # Note: backslash must be escaped first to avoid double-escaping
-    special_chars = r"\!_*[\]()~`>#+-=|{}.:"
+    # Escape backslash first to avoid double-escaping
+    text = text.replace("\\", "\\\\")
+    # Special characters that require escaping in MarkdownV2
+    # According to Telegram's documentation: _*[]()~`>#+-=|{}.
+    # Note: ! and : have special rules and are not escaped in regular text
+    special_chars = "_*[]()~`>#+-=|{}."
     for char in special_chars:
         text = text.replace(char, f"\\{char}")
     return text
