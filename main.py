@@ -31,6 +31,16 @@ SEARCH_PARAMS = {
 # Time threshold: only notify for offers published within the last 2 hours
 TIME_THRESHOLD_HOURS = 2
 
+# Date formats to try when parsing offer publication dates
+# These formats handle both timezone-aware and timezone-naive datetime strings
+DATE_FORMATS = [
+    "%Y-%m-%dT%H:%M:%S.%f%z",  # ISO 8601 with microseconds and timezone
+    "%Y-%m-%dT%H:%M:%S%z",      # ISO 8601 with timezone
+    "%Y-%m-%dT%H:%M:%S.%f",     # ISO 8601 with microseconds
+    "%Y-%m-%dT%H:%M:%S",        # ISO 8601 basic
+    "%Y-%m-%d %H:%M:%S",        # Standard format
+]
+
 
 def get_internship_offers() -> List[Dict[str, Any]]:
     """
@@ -83,7 +93,7 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if isinstance(date_str, str):
                 # Try parsing with different formats that preserve timezone
                 offer_date = None
-                for fmt in ["%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"]:
+                for fmt in DATE_FORMATS:
                     try:
                         if "%z" in fmt:
                             # Handle timezone-aware format
@@ -135,6 +145,8 @@ def format_telegram_message(offer: Dict[str, Any]) -> str:
     def escape_markdown(text):
         if not text:
             return ""
+        # Complete set of MarkdownV2 special characters that require escaping
+        # as per Telegram's documentation
         special_chars = r"_*[\]()~`>#+-=|{}.!"
         for char in special_chars:
             text = text.replace(char, f"\\{char}")
@@ -192,7 +204,7 @@ def send_telegram_notification(message: str) -> bool:
 
 def main():
     """Main function to orchestrate the monitoring process."""
-    print(f"Starting internship offer monitoring at {datetime.now()}")
+    print(f"Starting internship offer monitoring at {datetime.now(timezone.utc)}")
     
     # Fetch offers from API
     print("Fetching internship offers...")
