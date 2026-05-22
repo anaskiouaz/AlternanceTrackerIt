@@ -6,7 +6,7 @@ Runs once, designed to be triggered by GitHub Actions cron every 2 hours.
 
 import os
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
 import requests
 from dotenv import load_dotenv
@@ -68,7 +68,7 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         Filtered list of recent offers
     """
     recent_offers = []
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     threshold = now - timedelta(hours=TIME_THRESHOLD_HOURS)
     
     for offer in offers:
@@ -79,27 +79,32 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if not date_str:
                 continue
             
-            # Parse the date - handle ISO format with or without timezone
+            # Parse the date - handle ISO format with timezone information
             if isinstance(date_str, str):
-                # Remove timezone info if present for simplicity
-                if "+" in date_str:
-                    date_str = date_str.split("+")[0]
-                elif "Z" in date_str:
-                    date_str = date_str.replace("Z", "")
-                
-                # Try parsing with different formats
-                for fmt in ["%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"]:
+                # Try parsing with different formats that preserve timezone
+                offer_date = None
+                for fmt in ["%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"]:
                     try:
-                        offer_date = datetime.strptime(date_str, fmt)
+                        if "%z" in fmt:
+                            # Handle timezone-aware format
+                            offer_date = datetime.strptime(date_str.replace("Z", "+0000"), fmt)
+                        else:
+                            # Handle timezone-naive format, assume UTC
+                            offer_date = datetime.strptime(date_str.split("+")[0].replace("Z", ""), fmt)
+                            if offer_date.tzinfo is None:
+                                offer_date = offer_date.replace(tzinfo=timezone.utc)
                         break
                     except ValueError:
                         continue
-                else:
+                
+                if offer_date is None:
                     # If no format matched, skip this offer
                     continue
             else:
-                # Assume it's already a datetime object
+                # Assume it's already a datetime object, ensure it's timezone-aware
                 offer_date = date_str
+                if isinstance(offer_date, datetime) and offer_date.tzinfo is None:
+                    offer_date = offer_date.replace(tzinfo=timezone.utc)
             
             # Check if offer is within threshold
             if offer_date >= threshold:
@@ -212,7 +217,7 @@ def main():
         message = format_telegram_message(offer)
         send_telegram_notification(message)
     
-    print(f"Monitoring complete. Notified about {len(recent_offers)} new offers")
+    print(f"Monitoring complete. Notified about {len(recent_offers)} new offers.")
 
 
 if __name__ == "__main__":
