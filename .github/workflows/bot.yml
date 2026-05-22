@@ -2,13 +2,12 @@ name: Alerte Alternance LBA
 
 on:
   schedule:
-    - cron: '0 */2 * * *'  # Runs every 2 hours
-  workflow_dispatch:  # Allows manual triggering
+    - cron: '0 */2 * * *'
+  workflow_dispatch: {}
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository code
         uses: actions/checkout@v4
