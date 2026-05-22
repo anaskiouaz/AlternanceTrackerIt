@@ -6,8 +6,10 @@ Runs once, designed to be triggered by GitHub Actions cron every 2 hours.
 
 import os
 import json
+import re
+import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple
 import requests
 from dotenv import load_dotenv
 
@@ -18,6 +20,9 @@ load_dotenv()
 API_URL = "https://labonnealternance.apprentissage.beta.gouv.fr/api/V1/jobs"
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+
+# Delay between Telegram notifications to avoid rate limiting (in seconds)
+NOTIFICATION_DELAY = 0.5
 
 # Search parameters for internship offers in IT
 SEARCH_PARAMS = {
@@ -32,13 +37,13 @@ SEARCH_PARAMS = {
 TIME_THRESHOLD_HOURS = 2
 
 # Date formats to try when parsing offer publication dates
-# These formats handle both timezone-aware and timezone-naive datetime strings
-DATE_FORMATS = [
-    "%Y-%m-%dT%H:%M:%S.%f%z",  # ISO 8601 with microseconds and timezone
-    "%Y-%m-%dT%H:%M:%S%z",      # ISO 8601 with timezone
-    "%Y-%m-%dT%H:%M:%S.%f",     # ISO 8601 with microseconds
-    "%Y-%m-%dT%H:%M:%S",        # ISO 8601 basic
-    "%Y-%m-%d %H:%M:%S",        # Standard format
+# Tuples of (format_string, is_timezone_aware)
+DATE_FORMATS: List[Tuple[str, bool]] = [
+    ("%Y-%m-%dT%H:%M:%S.%f%z", True),   # ISO 8601 with microseconds and timezone
+    ("%Y-%m-%dT%H:%M:%S%z", True),      # ISO 8601 with timezone
+    ("%Y-%m-%dT%H:%M:%S.%f", False),    # ISO 8601 with microseconds
+    ("%Y-%m-%dT%H:%M:%S", False),       # ISO 8601 basic
+    ("%Y-%m-%d %H:%M:%S", False),       # Standard format
 ]
 
 
@@ -72,10 +77,11 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     Filter offers to only include those published within the last TIME_THRESHOLD_HOURS hours.
     
     Args:
-        offers: List of internship offers
+        offers: List of internship offers from the API. Each offer should contain
+                at least one of: createdAt, publishedAt, or date field (ISO 8601 format)
         
     Returns:
-        Filtered list of recent offers
+        Filtered list of recent offers (published within TIME_THRESHOLD_HOURS)
     """
     recent_offers = []
     now = datetime.now(timezone.utc)
@@ -93,14 +99,18 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if isinstance(date_str, str):
                 # Try parsing with different formats that preserve timezone
                 offer_date = None
-                for fmt in DATE_FORMATS:
+                for fmt, is_tz_aware in DATE_FORMATS:
                     try:
-                        if "%z" in fmt:
+                        if is_tz_aware:
                             # Handle timezone-aware format
-                            offer_date = datetime.strptime(date_str.replace("Z", "+0000"), fmt)
+                            # Replace 'Z' (UTC indicator) with '+0000' for strptime compatibility
+                            normalized_date = re.sub(r'Z$', '+0000', date_str)
+                            offer_date = datetime.strptime(normalized_date, fmt)
                         else:
                             # Handle timezone-naive format, assume UTC
-                            offer_date = datetime.strptime(date_str.split("+")[0].replace("Z", ""), fmt)
+                            # Remove timezone suffix if present (e.g., +01:00, Z)
+                            normalized_date = re.sub(r'[+-]\d{2}:\d{2}$|Z$', '', date_str)
+                            offer_date = datetime.strptime(normalized_date, fmt)
                             if offer_date.tzinfo is None:
                                 offer_date = offer_date.replace(tzinfo=timezone.utc)
                         break
@@ -119,7 +129,7 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             # Check if offer is within threshold
             if offer_date >= threshold:
                 recent_offers.append(offer)
-        except (ValueError, AttributeError, KeyError) as e:
+        except (ValueError, AttributeError, KeyError, TypeError) as e:
             print(f"Error parsing date for offer: {e}")
             continue
     
@@ -131,10 +141,14 @@ def format_telegram_message(offer: Dict[str, Any]) -> str:
     Format an internship offer as a Telegram message.
     
     Args:
-        offer: Internship offer dictionary
+        offer: Internship offer dictionary from the API. Expected fields:
+               - title: str - Job title
+               - company: str - Company name
+               - location: str (optional) - Job location
+               - url: str (optional) - Link to the job offer
         
     Returns:
-        Formatted message string
+        Formatted message string ready to send via Telegram with MarkdownV2 formatting
     """
     title = offer.get("title", "Unknown Title")
     company = offer.get("company", "Unknown Company")
@@ -225,9 +239,13 @@ def main():
         return
     
     # Send notifications for each recent offer
-    for offer in recent_offers:
+    for i, offer in enumerate(recent_offers):
         message = format_telegram_message(offer)
         send_telegram_notification(message)
+        # Add delay between notifications to avoid rate limiting
+        # (skip delay on the last offer)
+        if i < len(recent_offers) - 1:
+            time.sleep(NOTIFICATION_DELAY)
     
     print(f"Monitoring complete. Notified about {len(recent_offers)} new offers.")
 
