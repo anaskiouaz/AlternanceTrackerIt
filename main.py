@@ -72,6 +72,51 @@ def get_internship_offers() -> List[Dict[str, Any]]:
         return []
 
 
+def parse_offer_date(date_str: str) -> datetime:
+    """
+    Parse an offer date string into a timezone-aware datetime object.
+    
+    Args:
+        date_str: Date string in various ISO 8601 formats
+        
+    Returns:
+        Timezone-aware datetime object (UTC), or raises ValueError if parsing fails
+        
+    Raises:
+        ValueError: If date cannot be parsed with any known format
+    """
+    # Normalize timezone information
+    # Handle 'Z' suffix (UTC indicator)
+    if date_str.endswith('Z'):
+        date_str = date_str[:-1] + '+0000'
+    
+    # Convert timezone offset from ±HH:MM to ±HHMM format for %z directive
+    # This handles formats like 2026-05-22T10:00:00+02:00 -> 2026-05-22T10:00:00+0200
+    date_str = re.sub(r'([+-]\d{2}):(\d{2})$', r'\1\2', date_str)
+    
+    # Try each date format
+    for fmt, is_tz_aware in DATE_FORMATS:
+        try:
+            if is_tz_aware:
+                # For timezone-aware formats, the normalized date should have the timezone
+                parsed_date = datetime.strptime(date_str, fmt)
+                return parsed_date
+            else:
+                # For timezone-naive formats, strip any timezone suffix first
+                # This handles cases where we have a timezone-naive format but the string has timezone
+                date_without_tz = re.sub(r'[+-]\d{2}:\d{2}$|[+-]\d{4}$|Z$', '', date_str)
+                parsed_date = datetime.strptime(date_without_tz, fmt)
+                # Assume UTC for naive datetimes to ensure correct comparisons
+                if parsed_date.tzinfo is None:
+                    parsed_date = parsed_date.replace(tzinfo=timezone.utc)
+                return parsed_date
+        except ValueError:
+            continue
+    
+    # If we got here, no format matched
+    raise ValueError(f"Unable to parse date string: {date_str}")
+
+
 def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Filter offers to only include those published within the last TIME_THRESHOLD_HOURS hours.
@@ -95,36 +140,18 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if not date_str:
                 continue
             
-            # Parse the date - handle ISO format with timezone information
+            # Parse the date - handle both string and datetime object formats
             if isinstance(date_str, str):
-                # Try parsing with different formats that preserve timezone
-                offer_date = None
-                for fmt, is_tz_aware in DATE_FORMATS:
-                    try:
-                        if is_tz_aware:
-                            # Handle timezone-aware format
-                            # Replace 'Z' (UTC indicator) with '+0000' for strptime compatibility
-                            normalized_date = re.sub(r'Z$', '+0000', date_str)
-                            offer_date = datetime.strptime(normalized_date, fmt)
-                        else:
-                            # Handle timezone-naive format, assume UTC
-                            # Remove timezone suffix if present (e.g., +01:00, Z)
-                            normalized_date = re.sub(r'[+-]\d{2}:\d{2}$|Z$', '', date_str)
-                            offer_date = datetime.strptime(normalized_date, fmt)
-                            if offer_date.tzinfo is None:
-                                offer_date = offer_date.replace(tzinfo=timezone.utc)
-                        break
-                    except ValueError:
-                        continue
-                
-                if offer_date is None:
-                    # If no format matched, skip this offer
-                    continue
+                offer_date = parse_offer_date(date_str)
+            elif isinstance(date_str, datetime):
+                # Ensure datetime object is timezone-aware
+                if date_str.tzinfo is None:
+                    offer_date = date_str.replace(tzinfo=timezone.utc)
+                else:
+                    offer_date = date_str
             else:
-                # Assume it's already a datetime object, ensure it's timezone-aware
-                offer_date = date_str
-                if isinstance(offer_date, datetime) and offer_date.tzinfo is None:
-                    offer_date = offer_date.replace(tzinfo=timezone.utc)
+                # Skip if date is in an unexpected format
+                continue
             
             # Check if offer is within threshold
             if offer_date >= threshold:
@@ -134,6 +161,27 @@ def filter_recent_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             continue
     
     return recent_offers
+
+
+def escape_markdown(text: str) -> str:
+    """
+    Escape special characters for Telegram MarkdownV2 formatting.
+    
+    Args:
+        text: Text to escape
+        
+    Returns:
+        Text with special characters escaped for MarkdownV2
+    """
+    if not text:
+        return ""
+    # Complete set of MarkdownV2 special characters that require escaping
+    # as per Telegram's documentation (https://core.telegram.org/bots/api#markdownv2-style)
+    # Note: backslash must be escaped first to avoid double-escaping
+    special_chars = r"\!_*[\]()~`>#+-=|{}.:"
+    for char in special_chars:
+        text = text.replace(char, f"\\{char}")
+    return text
 
 
 def format_telegram_message(offer: Dict[str, Any]) -> str:
@@ -154,17 +202,6 @@ def format_telegram_message(offer: Dict[str, Any]) -> str:
     company = offer.get("company", "Unknown Company")
     location = offer.get("location", "")
     url = offer.get("url", "")
-    
-    # Escape special characters for MarkdownV2
-    def escape_markdown(text):
-        if not text:
-            return ""
-        # Complete set of MarkdownV2 special characters that require escaping
-        # as per Telegram's documentation
-        special_chars = r"_*[\]()~`>#+-=|{}.!"
-        for char in special_chars:
-            text = text.replace(char, f"\\{char}")
-        return text
     
     title_escaped = escape_markdown(title)
     company_escaped = escape_markdown(company)
